@@ -3,20 +3,34 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 /**
- * Converts Vite's module script & crossorigin attributes into classic deferred
- * script tags so the built index.html opens directly via file:// without CORS errors.
+ * Inlines the IIFE JS+CSS bundle directly into index.html so the site never
+ * hits a blank page from missing assets/ or file:// CORS restrictions.
  */
-function classicFileScriptPlugin(): Plugin {
+function inlineSingleScriptPlugin(): Plugin {
   return {
-    name: 'classic-file-script',
+    name: 'inline-single-script',
     apply: 'build',
     transformIndexHtml: {
       order: 'post',
-      handler(html) {
+      handler(html, ctx) {
+        const bundle = ctx.bundle
+        if (!bundle) return html
+
+        const entryKey = Object.keys(bundle).find(
+          (k) => bundle[k].type === 'chunk' && bundle[k].isEntry
+        )
+        if (!entryKey) return html
+
+        const entryChunk = bundle[entryKey]
+        if (entryChunk.type !== 'chunk') return html
+
+        const safeCode = entryChunk.code.replace(/<\/script/gi, '<\\/script')
+        delete bundle[entryKey]
+
         return html
-          .replace(/<script\s+type="module"\s+crossorigin\s+src="([^"]+)"><\/script>/g, '<script defer src="$1"></script>')
-          .replace(/<script\s+type="module"\s+src="([^"]+)"><\/script>/g, '<script defer src="$1"></script>')
-          .replace(/(<link\s+rel="stylesheet"\s+)crossorigin\s+/g, '$1')
+          .replace(/<script\s+type="module"[^>]*><\/script>\s*/i, '')
+          .replace(/(<link\s+rel="stylesheet"\s+)crossorigin\s+/gi, '$1')
+          .replace(/<\/body>/i, () => `<script>${safeCode}</script>\n  </body>`)
       },
     },
   }
@@ -26,7 +40,7 @@ export default defineConfig({
   root: 'src',
   publicDir: '../public',
   base: './',
-  plugins: [react(), tailwindcss(), classicFileScriptPlugin()],
+  plugins: [react(), tailwindcss(), inlineSingleScriptPlugin()],
   build: {
     outDir: '../',
     emptyOutDir: false,
